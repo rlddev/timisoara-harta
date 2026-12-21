@@ -4,6 +4,11 @@ extravilanagricol.ro, legate de imobilele de pe hartă după numărul cadastral 
     python scripts/oferte.py                         # toate UAT-urile hărții pe care registrul le are, anul curent
     python scripts/oferte.py --uat mosnita-noua giroc --ani 2025 2026
     python scripts/oferte.py --uat mosnita-noua --localitate "Mosnita Noua"   # numele din registru, dacă diferă
+    python scripts/oferte.py --doar-madr             # doar recombină ofertele din date-sursa/madr.json
+
+Registrul național MADR (vanzareterenuri.madr.ro) are oferte care lipsesc din cel județean, dar cere cont, deci nu se
+citește automat: ofertele deschise de acolo stau în date-sursa/madr.json (citite din browser, fără date personale) și se
+adaugă la fiecare rulare, dacă nu sunt deja în registrul județean (același nr. cadastral / CF și aceeași suprafață).
 
 Nu se păstrează date personale (nume, telefoane, e-mailuri ale vânzătorilor sau preemptorilor), doar:
 număr/dată ofertă, nr. cadastral/CF, tarla/parcelă, suprafață, preț, stare, termen, numărul de
@@ -28,6 +33,8 @@ from pathlib import Path
 RADACINA = Path(__file__).resolve().parent.parent
 DATA = RADACINA / "public" / "data"
 CACHE = RADACINA / "date-sursa" / "oferte_cache.json"
+MADR = RADACINA / "date-sursa" / "madr.json"
+MADR_URL = "https://vanzareterenuri.madr.ro/Dosar/DetaliiOfertaVanzare?IdDosar="
 BAZA = "https://app.extravilan-agricol.ro/timis"
 UA = {"User-Agent": "Mozilla/5.0 (harta-imobile)"}
 
@@ -218,23 +225,81 @@ def oferte_uat(uat, judet, localitate, ani, cache):
     return oferte
 
 
+def zi(d):
+    """„dd.mm.yyyy” → (yyyy, mm, dd)."""
+    return tuple(int(x) for x in reversed(d.split(".")))
+
+
+def adauga_madr(rezultat, uaturi, curs):
+    """Completează rezultatul cu ofertele din registrul național care lipsesc din cel județean; la cele care sunt în
+    ambele cu alt preț notează prețul și termenul din MADR. Se poate rula de mai multe ori."""
+    for x in rezultat.values():
+        x["oferte"] = [o for o in x["oferte"] if o.get("sursa") != "madr"]
+        x.pop("madr", None)
+        for o in x["oferte"]:
+            o.pop("madr", None)
+    if not MADR.exists():
+        return
+    f = json.loads(MADR.read_text(encoding="utf-8"))
+    noi, fara, pe_uat = {}, [], {}
+    for m in f["oferte"]:
+        pe_uat.setdefault(m["uat"], []).append(m)
+    for uat, lista in pe_uat.items():
+        r = rezultat.setdefault(uat, {
+            "uat": uat, "nume": uaturi[uat]["nume"], "actualizat": f["citit"], "sursa": "registrul național MADR",
+            "link": link_registru("Timis", fara_diacritice(uaturi[uat]["nume"])), "curs": curs, "oferte": []})
+        r["madr"] = f["citit"]
+        poz, vazute, adaugate = coordonate(uat), set(), []
+        for m in lista:
+            nrs = [n for n in (m["nc"], m["cf"]) if n]
+            cheie = (nrs[-1], m["s"], m["pret"])
+            if cheie in vazute:  # aceeași ofertă înregistrată de două ori
+                continue
+            vazute.add(cheie)
+            pereche = [o for o in r["oferte"] if set(nrs) & {o["nc"], o["cf"]} and o["s"]
+                       and abs(o["s"] - m["s"]) <= max(60, 0.02 * m["s"]) and o["limita"] and zi(o["limita"]) >= zi(m["afisat"])]
+            if pereche:
+                for o in pereche:
+                    if abs((o["pret"] or 0) - m["pret"]) > 1:
+                        o["madr"] = {"pret": m["pret"], "limita": m["limita"], "afisat": m["afisat"]}
+                continue
+            nr = next((n for n in nrs if n in poz), nrs[0])  # la greșeli de scriere: numărul care există în ortoplan
+            adaugate.append({
+                "id": "madr-" + m["id"][:8], "sursa": "madr", "an": zi(m["afisat"])[0], "nr": None, "afisat": m["afisat"],
+                "nc": nr, "cf": m["cf"], "tarla": m["tarla"], "parcela": m["parcela"], "categorie": m["categorie"],
+                "cota": m["cota"], "s": m["s"], "pret": m["pret"], "moneda": "Lei", "status": None, "limita": m["limita"],
+                "stare": "inchisa" if expirat(m["limita"]) else "deschisa", "preemptori": None, "acceptari": 0,
+                "pret_acceptat": None, "potentiali": 0, "rezolutie": None, "url": MADR_URL + m["id"], "p": poz.get(nr)})
+        rezerva = din_dxf(uat, {c for o in adaugate if not o["p"] for c in (o["nc"], o["tarla"], o["cf"]) if c})
+        for o in adaugate:
+            if not o["p"]:
+                o["p"] = next((rezerva[c] for c in (o["nc"], o["tarla"], o["cf"]) if c in rezerva), None)
+                o["aprox"] = bool(o["p"])
+                if not o["p"]:
+                    fara.append(o["nc"])
+        r["oferte"] += adaugate
+        noi[uat] = len(adaugate)
+    print(f"MADR ({f['citit']}): adăugate {sum(noi.values())} {noi}; fără localizare: {fara}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--uat", nargs="*", help="id-uri din public/data/uat.json (implicit: toate)")
     ap.add_argument("--localitate", help="numele din registru, pentru un singur --uat")
     ap.add_argument("--judet", default="Timis")
     ap.add_argument("--ani", nargs="*", type=int, default=[time.localtime().tm_year])
+    ap.add_argument("--doar-madr", action="store_true", help="fără registrul județean, doar recombină date-sursa/madr.json")
     a = ap.parse_args()
 
     uaturi = {u["id"]: u for u in json.loads((DATA / "uat.json").read_text(encoding="utf-8"))}
-    alese = a.uat or list(uaturi)
+    alese = [] if a.doar_madr else a.uat or list(uaturi)
     if a.localitate and len(alese) != 1:
         sys.exit("--localitate merge doar cu un singur --uat")
 
     fisier = DATA / "oferte.json"
     vechi = {x["uat"]: x for x in (json.loads(fisier.read_text(encoding="utf-8")) if fisier.exists() else [])}
     cache = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}
-    curs = curs_eur()
+    curs = next(iter(vechi.values()))["curs"] if a.doar_madr and vechi else curs_eur()
     rezultat = dict(vechi)
     for uat in alese:
         nume = uaturi[uat]["nume"]
@@ -263,6 +328,7 @@ def main():
         # scris după fiecare UAT: o rulare întreruptă nu pierde ce s-a adunat
         fisier.write_text(json.dumps([rezultat[k] for k in uaturi if k in rezultat], ensure_ascii=False,
                                      separators=(",", ":")), encoding="utf-8")
+    adauga_madr(rezultat, uaturi, curs)
     for x in rezultat.values():
         x["curs"] = curs  # un singur curs pentru toate, ca prețurile să fie comparabile
     fisier.write_text(json.dumps([rezultat[k] for k in uaturi if k in rezultat], ensure_ascii=False,

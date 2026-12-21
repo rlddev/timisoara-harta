@@ -68,6 +68,9 @@ python scripts/altitudini.py
 #    numărul cadastral / CF; curs EUR de la BCE. Se schimbă zilnic: rulează din nou, apoi deploy.
 python scripts/oferte.py                         # toate UAT-urile (~15 min; cache pentru ofertele închise)
 python scripts/oferte.py --uat mosnita-noua giroc --ani 2025 2026
+#    Registrul național MADR (vanzareterenuri.madr.ro) are și oferte care lipsesc din cel județean, dar cere cont:
+#    cele deschise se citesc din browser în date-sursa/madr.json (fără nume / telefoane) și se adaugă la fiecare rulare.
+python scripts/oferte.py --doar-madr             # doar recombină madr.json, fără registrul județean
 # (opțional) alinierea pe imaginea satelit Esri
 python scripts/verifica_aliniere.py timisoara 45.7231938 21.1586212 date-sursa/aliniere.png
 ```

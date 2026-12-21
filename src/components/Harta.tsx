@@ -48,6 +48,7 @@ const TEXT_STARE: Record<StareOferta, string> = {
   deschisa: "deschisă", potential: "potențial cumpărător", acceptata: "acceptată", inchisa: "închisă",
 };
 const REGISTRU_OFERTE = "https://www.extravilanagricol.ro/";
+const REGISTRU_MADR = "https://vanzareterenuri.madr.ro/";
 const esteDeschisa = (o: Oferta) => o.stare === "deschisa" || o.stare === "potential";
 /** „dd.mm.yyyy” → yyyymmdd (comparabil), null dacă lipsește. */
 const ziDin = (d: string | null) => {
@@ -61,9 +62,11 @@ const stareEfectiva = (o: Oferta, azi: number): StareOferta => {
 };
 /** Numărul cadastral al ofertei (unele oferte au tarlaua în câmpul cadastral și numărul doar la CF). */
 const nrOferta = (o: Oferta) => [o.nc, o.cf].find((n) => n && /^\d+$/.test(n)) ?? null;
+/** „Oferta 5 / 09.11.2026”; cele din registrul MADR n-au număr, doar data afișării. */
+const numeOferta = (o: Oferta) => (o.nr ? `Oferta ${o.nr}` : `Oferta MADR din ${o.afisat ?? "?"}`);
 const titluOferta = (o: Oferta) => {
   const nr = nrOferta(o);
-  return nr ? `CF ${nr}` : o.nc && o.nc !== "A" ? o.nc : o.tarla ? `Tarla ${o.tarla}` : `Oferta ${o.nr}`;
+  return nr ? `CF ${nr}` : o.nc && o.nc !== "A" ? o.nc : o.tarla ? `Tarla ${o.tarla}` : numeOferta(o);
 };
 type Gasit = { u: string; n: string; p: [number, number] };
 type Vizor = { zoom: number; bb: BBox };
@@ -327,6 +330,7 @@ function Continut() {
       .sort((a, b) => (esteDeschisa(a.o) === esteDeschisa(b.o) ? (ziDin(a.o.limita) ?? 99999999) - (ziDin(b.o.limita) ?? 99999999) : esteDeschisa(a.o) ? -1 : 1));
   }, [toateOfertele, doarDeschise, uatOferte]);
   const oferteHarta = useMemo(() => oferteLista.filter((x) => x.o.p), [oferteLista]);
+  const cititMadr = oferte.map((f) => f.madr).filter(Boolean).sort()[0];
   const dinUat = useMemo(() => toateOfertele.filter((x) => !uatOferte || x.u === uatOferte), [toateOfertele, uatOferte]);
   const dupaId = useMemo(() => new Map((lista ?? []).map((u) => [u.id, u])), [lista]);
   const numeUat = useCallback((u: string) => dupaId.get(u)?.nume ?? u, [dupaId]);
@@ -718,7 +722,7 @@ function Continut() {
       const { o, curs } = info.object as OfertaLoc;
       const pm = o.pret && o.s ? o.pret / o.s : null;
       return {
-        text: `Ofertă ${o.nr} · ${TEXT_STARE[o.stare]}${o.limita && esteDeschisa(o) ? ` până la ${o.limita}` : ""}\n` +
+        text: `${numeOferta(o)} · ${TEXT_STARE[o.stare]}${o.limita && esteDeschisa(o) ? ` până la ${o.limita}` : ""}\n` +
           `${titluOferta(o)} · ${o.s ? fmt.format(o.s) + " mp" : ""}\n` +
           (o.pret ? `${fmt0.format(o.pret)} lei (${fmt0.format(o.pret / curs)} €)` : "") +
           (pm ? ` · ${fmt.format(pm / curs)} €/m²` : ""),
@@ -1056,6 +1060,7 @@ function Continut() {
                         <span className={styles.ofertaStare}>
                           {!uatOferte && oferte.length > 1 && `${x.nume} · `}
                           {esteDeschisa(o) && o.limita ? `până la ${o.limita.slice(0, 5)}` : TEXT_STARE[o.stare]}
+                          {o.sursa === "madr" && " · MADR"}
                           {!o.p && " · fără hartă"}
                         </span>
                       </button>
@@ -1072,7 +1077,13 @@ function Continut() {
                     <a href={f.link ?? REGISTRU_OFERTE} target="_blank" rel="noopener noreferrer">{f.nume}</a>
                   </span>
                 ))}
-                ; actualizat {oferte.map((f) => f.actualizat).sort()[0]}. Fiecare ofertă are și linkul la pagina ei oficială.
+                ; actualizat {oferte.map((f) => f.actualizat).sort()[0]}.{" "}
+                {cititMadr && (
+                  <>
+                    Completat cu ofertele deschise din{" "}
+                    <a href={REGISTRU_MADR} target="_blank" rel="noopener noreferrer">registrul național MADR</a> (cere cont), citite {cititMadr}.{" "}
+                  </>
+                )}Fiecare ofertă are și linkul la pagina ei oficială.
                 Euro la cursul {oferte[0].curs.sursa} din {oferte[0].curs.data} ({oferte[0].curs.eur} lei). Prețuri cerute în oferte,
                 nu prețuri de vânzare. Verde = deschisă, portocaliu = potențial cumpărător, albastru = acceptată, gri = închisă.
               </p>
@@ -1144,7 +1155,7 @@ function CardOferta({ x, singur }: { x: OfertaLoc; singur?: boolean }) {
     <div className={singur ? undefined : styles.cardOferta}>
       <div className={styles.eticheta}>
         <i className={styles.punct} style={{ background: css(CULOARE_STARE[o.stare]) }} />
-        Ofertă de vânzare {o.nr} · {x.nume} · {TEXT_STARE[o.stare]}
+        {o.sursa === "madr" ? `Ofertă de vânzare MADR, afișată ${o.afisat}` : `Ofertă de vânzare ${o.nr}`} · {x.nume} · {TEXT_STARE[o.stare]}
       </div>
       {singur && <div className={styles.numar}>{titluOferta(o)}</div>}
       <dl>
@@ -1152,6 +1163,12 @@ function CardOferta({ x, singur }: { x: OfertaLoc; singur?: boolean }) {
           <>
             <dt>Preț cerut</dt>
             <dd><b>{fmt0.format(o.pret)} {o.moneda?.toLowerCase() ?? "lei"}</b> · {fmt0.format(o.pret / curs)} €</dd>
+          </>
+        )}
+        {o.madr && (
+          <>
+            <dt>În MADR</dt>
+            <dd>{fmt0.format(o.madr.pret)} lei · {fmt0.format(o.madr.pret / curs)} € (afișată {o.madr.afisat}, termen {o.madr.limita})</dd>
           </>
         )}
         {pm != null && (
@@ -1164,6 +1181,12 @@ function CardOferta({ x, singur }: { x: OfertaLoc; singur?: boolean }) {
           <>
             <dt>Suprafață</dt>
             <dd>{fmt.format(o.s)} mp{o.categorie ? ` · ${o.categorie.toLowerCase()}` : ""}</dd>
+          </>
+        )}
+        {o.cota && (
+          <>
+            <dt>Cotă-parte</dt>
+            <dd>{o.cota}</dd>
           </>
         )}
         {(o.tarla || o.parcela) && (
@@ -1180,12 +1203,13 @@ function CardOferta({ x, singur }: { x: OfertaLoc; singur?: boolean }) {
         </dd>
         <dt>Preemptori</dt>
         <dd>
-          {o.preemptori}{o.acceptari ? ` · ${o.acceptari} a acceptat${o.pret_acceptat ? ` (${fmt0.format(o.pret_acceptat)} lei)` : ""}` : " · nicio acceptare"}
+          {o.preemptori ?? "nu apar în registrul MADR"}{o.preemptori == null ? "" : o.acceptari ? ` · ${o.acceptari} a acceptat${o.pret_acceptat ? ` (${fmt0.format(o.pret_acceptat)} lei)` : ""}` : " · nicio acceptare"}
         </dd>
       </dl>
       <div className={styles.butoane}>
         <a href={o.url} target="_blank" rel="noopener noreferrer">Pagina oficială a ofertei</a>
       </div>
+      {o.sursa === "madr" && <p className={styles.mic}>Găsită doar în registrul național MADR; pagina oficială cere cont.</p>}
     </div>
   );
 }

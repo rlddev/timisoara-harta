@@ -43,15 +43,21 @@ export type UatInfo = {
 /** public/data/oferte.json (scripts/oferte.py): ofertele de vânzare teren extravilan (Legea 17/2014). */
 export type StareOferta = "deschisa" | "potential" | "acceptata" | "inchisa";
 export type Oferta = {
-  id: number; an: number; nr: string; nc: string | null; cf: string | null; tarla: string | null; parcela: string | null;
+  id: number | string; an: number; nr: string | null; nc: string | null; cf: string | null; tarla: string | null; parcela: string | null;
   categorie: string | null; s: number | null; pret: number | null; moneda: string | null; status: string | null;
-  limita: string | null; stare: StareOferta; preemptori: number; acceptari: number; pret_acceptat: number | null;
+  limita: string | null; stare: StareOferta; preemptori: number | null; acceptari: number; pret_acceptat: number | null;
   potentiali: number; rezolutie: string | null; url: string; p: [number, number] | null; aprox?: boolean;
+  /** „madr” = găsită doar în registrul național MADR (fără nr. de ofertă și preemptori; pagina oficială cere cont) */
+  sursa?: "madr"; afisat?: string; cota?: string | null;
+  /** aceeași ofertă, cu alt preț în registrul MADR */
+  madr?: { pret: number; limita: string; afisat: string };
 };
 export type OferteUat = {
   uat: string; nume: string; actualizat: string; sursa: string;
   /** pagina publică a registrului pentru localitate */
   link?: string;
+  /** ziua în care s-au citit ofertele din registrul MADR */
+  madr?: string;
   curs: { eur: number; data: string; sursa: string }; oferte: Oferta[];
 };
 
